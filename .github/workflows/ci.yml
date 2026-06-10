@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: Build
+    runs-on: macos-15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Check shell scripts
+        run: bash -n Scripts/*.sh
+
+      - name: Build Swift package
+        run: swift build
+
+      - name: Build release artifacts
+        run: |
+          ./Scripts/build-dock-apps.sh
+          ./Scripts/build-menubar-app.sh

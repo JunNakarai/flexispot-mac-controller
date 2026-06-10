@@ -1,0 +1,44 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# Editor / local tools
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs and local state
+*.log
+*.pid
+*.tmp
+.env
+.env.*
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode
+DerivedData/
+*.xcworkspace
+*.xcodeproj
+*.xcuserdata/
+*.xcuserstate
+*.moved-aside
+
+# Build outputs
+build/
+dist/
+release/
+*.dSYM/
+*.app.dSYM/
+*.ipa
+*.pkg
+*.zip
+*.tar.gz

@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and upload release
+    runs-on: macos-15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build artifacts
+        run: |
+          ./Scripts/build-dock-apps.sh
+          ./Scripts/build-menubar-app.sh
+          mkdir -p release
+          ditto -c -k --keepParent "dist/apps/FlexiSpot Menu.app" "release/FlexiSpot-Menu.app.zip"
+          ditto -c -k --keepParent "dist/apps/FlexiSpot Sit.app" "release/FlexiSpot-Sit.app.zip"
+          ditto -c -k --keepParent "dist/apps/FlexiSpot Stand.app" "release/FlexiSpot-Stand.app.zip"
+          ditto -c -k --keepParent "dist/apps/FlexiSpot Preset 1.app" "release/FlexiSpot-Preset-1.app.zip"
+          ditto -c -k --keepParent "dist/apps/FlexiSpot Preset 2.app" "release/FlexiSpot-Preset-2.app.zip"
+          tar -czf "release/flexispot-command.tar.gz" -C dist/bin flexispot-command
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
