@@ -7,6 +7,7 @@ Web Serial API は使わないため、Chrome / Edge を開きっぱなしにせ
 ## できること
 
 - メニューバーから昇降デスクを操作
+- よく使う操作をメニューバーに個別に表示
 - Dock に置いた専用アプリから `Sit` / `Stand` / `Preset 1` / `Preset 2` を実行
 - CLI からコマンドを実行
 - 使用するシリアルポートを保存
@@ -99,12 +100,17 @@ dist/apps/FlexiSpot Stand.app
 open "dist/apps/FlexiSpot Menu.app"
 ```
 
-メニューバーの `Desk` から操作できます。
+メニューバーのデスク型アイコンから操作できます。未接続時はアイコンが薄くなります。アイコンにポインタを合わせると接続状態や直前の操作結果を確認できます。
+
+`Menu Bar Shortcuts` で、次の4つの操作を個別にメニューバーに追加できます。チェックを外すと非表示になります。設定は次回の起動時にも引き継がれます。
 
 - `Sit`
 - `Stand`
 - `Preset 1`
 - `Preset 2`
+
+その他のメニュー項目
+
 - `Stop / Nudge Up`
 - `Stop / Nudge Down`
 - `Wake`

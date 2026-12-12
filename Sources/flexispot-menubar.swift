@@ -81,16 +81,11 @@ final class SerialDeskConnection {
 
         do {
             try configureSerialPort()
-            try send(.wake, wakeFirst: false)
+            try send(.wake)
         } catch {
             disconnect()
             throw error
         }
-    }
-
-    func reconnect() throws {
-        disconnect()
-        try connect()
     }
 
     func disconnect() {
@@ -103,24 +98,22 @@ final class SerialDeskConnection {
         readBuffer = []
     }
 
-    func send(_ command: DeskCommand, wakeFirst: Bool = true) throws {
-        try connect()
-
-        if wakeFirst {
-            try writeFrame(DeskCommand.wake.frame)
-            usleep(250_000)
+    func wake() throws {
+        if isConnected {
+            try send(.wake)
+        } else {
+            try connect()
         }
+    }
 
-        if command != .wake || !wakeFirst {
-            try writeFrame(command.frame)
-        }
-
-        tcdrain(descriptor)
+    func send(_ command: DeskCommand) throws {
+        guard isConnected else { throw AppError.message("Disconnected") }
+        // This descriptor stays open. Draining it here can block AppKit indefinitely.
+        try writeFrame(command.frame)
     }
 
     func readHeightSamples() throws -> [Double] {
-        try connect()
-
+        guard isConnected else { return [] }
         var samples: [Double] = []
         var chunk = [UInt8](repeating: 0, count: 256)
 
@@ -194,6 +187,9 @@ final class SerialDeskConnection {
 
 final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let shortcutCommands: [DeskCommand] = [.sit, .stand, .preset1, .preset2]
+    private let shortcutDefaultsKey = "menuBarShortcuts"
+    private var shortcutItems: [DeskCommand: NSStatusItem] = [:]
     private let connection = SerialDeskConnection()
     private let menu = NSMenu()
     private let statusMenuItem = NSMenuItem(title: "Disconnected", action: nil, keyEquivalent: "")
@@ -202,6 +198,7 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
     private var readTimer: Timer?
     private var heightLogTimer: Timer?
     private var wakeTimer: Timer?
+    private var pendingCommand: DispatchWorkItem?
     private var latestHeightCm: Double?
     private var latestHeightAt: Date?
 
@@ -209,11 +206,13 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         configureStatusItem()
         rebuildMenu()
-        connectOnLaunch()
+        updateShortcutItems()
+        connectToDesk()
         startBackgroundLogging()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pendingCommand?.cancel()
         readTimer?.invalidate()
         heightLogTimer?.invalidate()
         wakeTimer?.invalidate()
@@ -221,7 +220,20 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
     }
 
     private func configureStatusItem() {
-        statusItem.button?.title = "Desk"
+        let icon = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.setFill()
+            let tabletop = NSRect(x: 1, y: 11, width: 16, height: 2.5)
+            NSBezierPath(roundedRect: tabletop, xRadius: 1.25, yRadius: 1.25).fill()
+            for x in [3.5, 12.5] {
+                let leg = NSRect(x: x, y: 4, width: 2, height: 8)
+                NSBezierPath(roundedRect: leg, xRadius: 1, yRadius: 1).fill()
+            }
+            return true
+        }
+        icon.isTemplate = true
+        statusItem.button?.image = icon
+        statusItem.button?.imagePosition = .imageOnly
+        statusItem.button?.setAccessibilityLabel("FlexiSpot")
         statusItem.button?.toolTip = "FlexiSpot"
         statusItem.menu = menu
     }
@@ -241,6 +253,7 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
         menu.addItem(commandItem(.down, key: "d"))
         menu.addItem(commandItem(.wake, key: "w"))
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(shortcutSettingsItem())
         menu.addItem(NSMenuItem(title: "Reconnect", action: #selector(reconnect), keyEquivalent: "r"))
         menu.addItem(NSMenuItem(title: "Open Log", action: #selector(openLog), keyEquivalent: "l"))
         menu.addItem(NSMenuItem(title: "Open Height Log", action: #selector(openHeightLog), keyEquivalent: "h"))
@@ -252,13 +265,69 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var enabledShortcuts: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: shortcutDefaultsKey) ?? [])
+    }
+
+    private func shortcutSettingsItem() -> NSMenuItem {
+        let settings = NSMenuItem(title: "Menu Bar Shortcuts", action: nil, keyEquivalent: "")
+        let shortcuts = NSMenu(title: settings.title)
+        let enabled = enabledShortcuts
+        for command in shortcutCommands {
+            let item = NSMenuItem(title: command.label, action: #selector(toggleShortcut(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = command.rawValue
+            item.state = enabled.contains(command.rawValue) ? .on : .off
+            shortcuts.addItem(item)
+        }
+        settings.submenu = shortcuts
+        return settings
+    }
+
+    @objc private func toggleShortcut(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String else { return }
+        var enabled = enabledShortcuts
+        if enabled.contains(rawValue) {
+            enabled.remove(rawValue)
+            sender.state = .off
+        } else {
+            enabled.insert(rawValue)
+            sender.state = .on
+        }
+        UserDefaults.standard.set(enabled.sorted(), forKey: shortcutDefaultsKey)
+        updateShortcutItems()
+    }
+
+    private func updateShortcutItems() {
+        let enabled = enabledShortcuts
+        for command in shortcutCommands {
+            if enabled.contains(command.rawValue) {
+                guard shortcutItems[command] == nil else { continue }
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                item.button?.title = command.label
+                item.button?.setAccessibilityLabel("FlexiSpot — \(command.label)")
+                item.button?.target = self
+                item.button?.action = #selector(sendShortcut(_:))
+                shortcutItems[command] = item
+            } else if let item = shortcutItems.removeValue(forKey: command) {
+                NSStatusBar.system.removeStatusItem(item)
+            }
+        }
+        updateStatus(statusMenuItem.title)
+    }
+
+    @objc private func sendShortcut(_ sender: NSStatusBarButton) {
+        guard let command = shortcutItems.first(where: { $0.value.button === sender })?.key else { return }
+        executeCommand(command)
+    }
+
     private func commandItem(_ command: DeskCommand, key: String) -> NSMenuItem {
         let item = NSMenuItem(title: command.label, action: #selector(sendCommand(_:)), keyEquivalent: key)
         item.representedObject = command.rawValue
         return item
     }
 
-    private func connectOnLaunch() {
+    private func connectToDesk() {
         do {
             try connection.connect()
             updateStatus("Connected: \(connection.portPath ?? "serial")")
@@ -271,7 +340,33 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
 
     private func updateStatus(_ message: String) {
         statusMenuItem.title = message
-        statusItem.button?.title = connection.isConnected ? "Desk" : "Desk!"
+        let opacity: CGFloat = connection.isConnected ? 1 : 0.55
+        statusItem.button?.alphaValue = opacity
+        statusItem.button?.toolTip = "FlexiSpot — \(message)"
+        statusItem.button?.setAccessibilityHelp(message)
+        for (command, item) in shortcutItems {
+            item.button?.alphaValue = opacity
+            item.button?.toolTip = "FlexiSpot — \(command.label)\n\(message)"
+            item.button?.setAccessibilityHelp(message)
+        }
+    }
+
+    private func resetConnection() {
+        pendingCommand?.cancel()
+        pendingCommand = nil
+        connection.disconnect()
+        latestHeightCm = nil
+        latestHeightAt = nil
+        heightMenuItem.title = "Height: --"
+        loggingMenuItem.title = "Logging: waiting for height"
+    }
+
+    private func connectionFailed(_ message: String) {
+        resetConnection()
+        if statusMenuItem.title != message {
+            updateStatus(message)
+            log(message)
+        }
     }
 
     private func startBackgroundLogging() {
@@ -312,8 +407,7 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
             heightMenuItem.title = String(format: "Height: %.1f cm", latest)
             log(String(format: "Received height %.1f cm.", latest))
         } catch {
-            updateStatus("Read error: \(error.localizedDescription)")
-            log("Read error: \(error.localizedDescription)")
+            connectionFailed("Read error: \(error.localizedDescription)")
         }
     }
 
@@ -334,11 +428,15 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
     }
 
     private func sendWakeForLogging() {
+        guard pendingCommand == nil else { return }
+        let wasConnected = connection.isConnected
         do {
-            try connection.send(.wake, wakeFirst: false)
+            try connection.wake()
+            if !wasConnected {
+                updateStatus("Connected: \(connection.portPath ?? "serial")")
+            }
         } catch {
-            updateStatus("Wake error: \(error.localizedDescription)")
-            log("Wake error: \(error.localizedDescription)")
+            connectionFailed("Wake error: \(error.localizedDescription)")
         }
     }
 
@@ -350,25 +448,53 @@ final class FlexiSpotMenuBarApp: NSObject, NSApplicationDelegate {
             return
         }
 
+        executeCommand(command)
+    }
+
+    private func executeCommand(_ command: DeskCommand) {
+        // Replace a pending action rather than queue movements during the wake delay.
+        pendingCommand?.cancel()
+        pendingCommand = nil
+        do {
+            try connection.wake()
+        } catch {
+            connectionFailed("Wake error: \(error.localizedDescription)")
+            return
+        }
+        guard command != .wake else {
+            updateStatus("Sent \(command.label)")
+            log("Sent wake to \(connection.portPath ?? "serial").")
+            return
+        }
+        updateStatus("Sending \(command.label)…")
+        let requestedAt = Date()
+        let work = DispatchWorkItem { [weak self] in
+            // Never resume a delayed action after the Mac has been asleep.
+            guard Date().timeIntervalSince(requestedAt) < 1 else {
+                self?.pendingCommand = nil
+                self?.updateStatus("Command expired")
+                return
+            }
+            self?.sendAfterWake(command)
+        }
+        pendingCommand = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
+    }
+
+    private func sendAfterWake(_ command: DeskCommand) {
+        pendingCommand = nil
         do {
             try connection.send(command)
             updateStatus("Sent \(command.label)")
             log("Sent \(command.rawValue) to \(connection.portPath ?? "serial").")
         } catch {
-            updateStatus("Error: \(error.localizedDescription)")
-            log("Command error: \(error.localizedDescription)")
+            connectionFailed("Command error: \(error.localizedDescription)")
         }
     }
 
     @objc private func reconnect() {
-        do {
-            try connection.reconnect()
-            updateStatus("Connected: \(connection.portPath ?? "serial")")
-            log("Reconnected to \(connection.portPath ?? "serial").")
-        } catch {
-            updateStatus("Reconnect failed: \(error.localizedDescription)")
-            log("Reconnect error: \(error.localizedDescription)")
-        }
+        resetConnection()
+        connectToDesk()
     }
 
     @objc private func openLog() {
