@@ -44,9 +44,14 @@ enum FlexiSpotCommand: String, CaseIterable {
 }
 
 struct Options {
+    enum AdjustmentMode {
+        case normal, noWake, holdPulse
+    }
+
     var command: FlexiSpotCommand?
     var port: String?
     var savePort: String?
+    var adjustmentMode: AdjustmentMode = .normal
     var shouldListPorts = false
     var shouldPrintHelp = false
 }
@@ -81,13 +86,18 @@ do {
         throw CLIError.message("Command is required.")
     }
 
+    if options.adjustmentMode != .normal && command != .up && command != .down {
+        throw CLIError.message("--no-wake and --hold-pulse require up or down.")
+    }
+
     let portPath = try options.port ?? loadSavedPort()
     if let interruptCommand = command.interruptCommand, shouldInterrupt(command) {
-        try send(command: interruptCommand, to: portPath, sendWakeFirst: false)
+        try send(command: interruptCommand, to: portPath, mode: .noWake)
         try clearLauncherState()
+        print("interrupt")
         log("Sent interrupt-stop \(interruptCommand.rawValue) for \(command.rawValue) to \(portPath).")
     } else {
-        try send(command: command, to: portPath, sendWakeFirst: true)
+        try send(command: command, to: portPath, mode: options.adjustmentMode)
         try saveLauncherState(command)
         log("Sent \(command.rawValue) to \(portPath).")
     }
@@ -108,6 +118,11 @@ func parseOptions(_ arguments: ArraySlice<String>) throws -> Options {
             options.shouldPrintHelp = true
         case "--list-ports":
             options.shouldListPorts = true
+        case "--hold-pulse", "--no-wake":
+            guard options.adjustmentMode == .normal else {
+                throw CLIError.message("Specify only one of --no-wake or --hold-pulse.")
+            }
+            options.adjustmentMode = argument == "--hold-pulse" ? .holdPulse : .noWake
         case "--port":
             guard let value = iterator.next() else {
                 throw CLIError.message("--port requires a path.")
@@ -137,10 +152,13 @@ func printUsage() {
     Usage:
       flexispot-command --list-ports
       flexispot-command --save-port /dev/cu.usbserial-XXXX
-      flexispot-command [--port /dev/cu.usbserial-XXXX] preset1|preset2|sit|stand|wake|up|down
+      flexispot-command [--port /dev/cu.usbserial-XXXX] [--no-wake|--hold-pulse] up|down
+      flexispot-command [--port /dev/cu.usbserial-XXXX] preset1|preset2|sit|stand|wake
 
+    --no-wake sends one adjustment without waking the desk.
+    --hold-pulse sends six adjustments 20 ms apart without waking the desk.
     The Dock launcher apps infer their command from the app name and use the port saved by --save-port.
-    Clicking the same Sit or Stand launcher again within 30 seconds sends an interrupt command.
+    Repeating a position within 30 seconds sends an interrupt and prints "interrupt".
     """)
 }
 
@@ -216,7 +234,7 @@ func loadSavedPort() throws -> String {
     return value
 }
 
-func send(command: FlexiSpotCommand, to portPath: String, sendWakeFirst: Bool) throws {
+func send(command: FlexiSpotCommand, to portPath: String, mode: Options.AdjustmentMode) throws {
     let descriptor = open(portPath, O_RDWR | O_NOCTTY | O_NONBLOCK)
     guard descriptor >= 0 else {
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -232,16 +250,23 @@ func send(command: FlexiSpotCommand, to portPath: String, sendWakeFirst: Bool) t
     }
 
     try configureSerialPort(descriptor)
-    if sendWakeFirst {
+    if mode == .normal && command != .wakeUp {
         try writeFrame(FlexiSpotCommand.wakeUp.frame, to: descriptor)
         usleep(250_000)
     }
 
-    if command != .wakeUp || !sendWakeFirst {
-        try writeFrame(command.frame, to: descriptor)
+    try writeFrame(command.frame, to: descriptor)
+    if mode == .holdPulse {
+        // Bound each request so losing the browser cannot leave movement running.
+        for _ in 0..<5 {
+            usleep(20_000)
+            try writeFrame(command.frame, to: descriptor)
+        }
     }
 
-    tcdrain(descriptor)
+    guard tcdrain(descriptor) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
 }
 
 func shouldInterrupt(_ command: FlexiSpotCommand) -> Bool {

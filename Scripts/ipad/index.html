@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f6f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101b18" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" href="/desk-icon.png">
+  <link rel="icon" href="/desk-icon.png" type="image/png">
+  <link rel="stylesheet" href="/controls.css">
+  <script src="/controls.js" defer></script>
+  <title>デスク操作 | FlexiSpot</title>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/desk-icon.png" width="52" height="52" alt="">
+      <div>
+        <div class="brand">FlexiSpot</div>
+        <h1>デスク操作</h1>
+      </div>
+    </header>
+
+    <section aria-label="登録した高さ" class="positions">
+      <button value="sit" class="position">
+        <svg viewBox="0 0 96 76" aria-hidden="true">
+          <g class="furniture">
+            <path d="M46 43h40M79 44v24M72 68h14M10 35l3 19h24M22 54v14M14 68h16"/>
+            <rect x="62" y="22" width="20" height="14" rx="2"/>
+            <path d="M72 36v7"/>
+          </g>
+          <circle cx="28" cy="22" r="6"/>
+          <path class="person" d="M27 34v13h17l4 20h6M28 34l11 6h12"/>
+        </svg>
+        座る
+      </button>
+      <button value="stand" class="position">
+        <svg viewBox="0 0 96 76" aria-hidden="true">
+          <g class="furniture">
+            <path d="M43 31h40M76 32v36M69 68h14"/>
+            <rect x="59" y="10" width="20" height="14" rx="2"/>
+            <path d="M69 24v7"/>
+          </g>
+          <circle cx="28" cy="12" r="6"/>
+          <path class="person" d="M27 24v19l-6 24h6M27 43l9 24h6M28 23l10 5h11"/>
+        </svg>
+        立つ
+      </button>
+      <button value="preset1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5Z"/></svg>
+        プリセット 1
+      </button>
+      <button value="preset2">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5Z"/></svg>
+        プリセット 2
+      </button>
+    </section>
+
+    <section aria-labelledby="adjust-title" class="adjust">
+      <div class="heading">
+        <h2 id="adjust-title">高さの微調整</h2>
+        <span id="hint">長押しで連続操作</span>
+      </div>
+      <button value="up" aria-describedby="hint">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+        上げる
+      </button>
+      <button value="down" aria-describedby="hint">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>
+        下げる
+      </button>
+    </section>
+    <output role="status" aria-atomic="true"></output>
+  </main>
+</body>
+</html>
