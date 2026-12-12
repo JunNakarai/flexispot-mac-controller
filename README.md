@@ -9,6 +9,7 @@ Web Serial API は使わないため、Chrome / Edge を開きっぱなしにせ
 - メニューバーから昇降デスクを操作
 - Dock に置いた専用アプリから `Sit` / `Stand` / `Preset 1` / `Preset 2` を実行
 - CLI からコマンドを実行
+- 同じLANにあるiPadのブラウザから操作（オプション、Mac側にPython 3.9以降が必要）
 - 使用するシリアルポートを保存
 - 受信できた高さをCSVに定期記録
 - `Sit` / `Stand` のDockアプリを30秒以内に再クリックして割り込み停止
@@ -33,6 +34,9 @@ Sources/
 Scripts/
   build-dock-apps.sh        # Dock 用 .app と CLI を生成
   build-menubar-app.sh      # メニューバー用 .app と CLI を生成
+  ipad-control.py           # iPad操作用のHTTPサーバー
+  ipad/                     # 操作画面のHTML、CSS、JavaScript
+  desk-icon.png             # 操作画面とホーム画面のアイコン
 Package.swift               # CI とローカル検証用の SwiftPM 定義
 dist/                       # 生成物。git 管理外
 ```
@@ -132,6 +136,28 @@ logged_at,sampled_at,height_cm
 tail -n 40 ~/.flexispot-web-controller/menubar.log
 ```
 
+### iPadから操作する
+
+Macで上記のビルドとポート保存を済ませ、次のコマンドを実行します。Pythonの標準ライブラリのみを使います。
+
+```bash
+# Mac上だけで試す場合
+python3 Scripts/ipad-control.py
+
+# iPadから使う場合（IPアドレスはMacのLAN側のIPv4アドレスに置き換える）
+python3 Scripts/ipad-control.py --bind 192.168.1.20
+```
+
+どちらか一方を起動します。Macだけで試すときは `http://127.0.0.1:8765/` を開きます。iPadから使うときは、ターミナルに表示されたURLを末尾の `#` 以降も含めて同じLAN上のiPadのSafariで開きます。終了はMacで Control+C を押します。
+
+- 「座る」「立つ」「プリセット 1」「プリセット 2」はタップで送信します。同じ位置を30秒以内に再度選ぶと、CLIは割り込み信号を送ります。DockとCLIとiPadで直前の操作を共有します。
+- 「上げる」「下げる」はタップで微調整、長押しで連続送信します。指を離すかボタンの外へ移動すると、次の送信を止めます。送信済みの操作は取り消せません。
+- 画面に表示されるのはコマンドの送信結果です。デスクの移動完了や停止は目視で確認してください。
+
+LAN用のアクセスキーは通常、起動ごとに変わります。固定する場合は、英数字と `-`、`_` で構成した32文字以上のランダムなキーをリポジトリ外のファイルに保存し、`--key-file ファイル名` を指定してください。この場合はURLが表示されないので、`http://MacのIPv4アドレス:8765/#アクセスキー` を開きます。
+
+通信は平文HTTPです。アクセスキーが含まれるURLは共有せず、信頼できるLAN内でのみ使用してください。インターネットには公開しないでください。
+
 ### Dock アプリ
 
 ```bash
@@ -168,7 +194,11 @@ tail -n 40 ~/.flexispot-web-controller/launcher.log
 ./dist/bin/flexispot-command preset1
 ./dist/bin/flexispot-command preset2
 ./dist/bin/flexispot-command wake
+./dist/bin/flexispot-command up
+./dist/bin/flexispot-command down
 ```
+
+`up` と `down` では、通常のWake送信を省略する `--no-wake` または、Wakeなしで20ミリ秒間隔で6回送る `--hold-pulse` を指定できます。割り込み信号を送信した場合、CLIは標準出力に `interrupt` と表示します。
 
 一時的に別のポートを指定する場合:
 
@@ -182,6 +212,7 @@ tail -n 40 ~/.flexispot-web-controller/launcher.log
 
 ```bash
 bash -n Scripts/*.sh
+python3 -B -m unittest discover -s Tests
 swift build
 ./Scripts/build-dock-apps.sh
 ./Scripts/build-menubar-app.sh
@@ -214,7 +245,7 @@ SwiftFormat / SwiftLint はまだ導入していません。個人開発で無�
 - 非公式ツールです。FlexiSpot 公式の仕様やサポートではありません。
 - USB-Serial 配線や変換ケーブルの利用は自己責任です。
 - 確認済みコマンドフレームは環境依存の可能性があります。
-- 明示的な `STOP` フレームは未確認です。Dock版の緊急停止は反対方向コマンドで割り込む方式です。
+- 明示的な `STOP` フレームは未確認です。Dock・CLI・iPadでの割り込みには、SitではUp、StandではDown、プリセットではWakeを使用します。停止を保証するものではありません。
 - メニューバー版、Dock版、ブラウザ版で同じシリアルポートを同時に使うことはできない場合があります。
 - 生成物、署名キー、証明書、トークン、個人のローカル設定はコミットしないでください。
 

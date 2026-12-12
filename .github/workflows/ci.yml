@@ -19,6 +19,9 @@ jobs:
       - name: Check shell scripts
         run: bash -n Scripts/*.sh
 
+      - name: Test iPad control server
+        run: python3 -B -m unittest discover -s Tests
+
       - name: Build Swift package
         run: swift build
 
